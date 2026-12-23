@@ -1,0 +1,254 @@
+name: Multi-Platform Release (Desktop + Android/TV)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag name (e.g., v1.0.0)"
+        required: false
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  # 1. Create or ensure a single unified GitHub Release for all platform assets
+  create-release:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.name }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: tag
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "name=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure GitHub Release exists
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.name }}
+          name: "AETHER ${{ steps.tag.outputs.name }}"
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          body: |
+            ## AETHER Universal Release (${{ steps.tag.outputs.name }})
+
+            Install on **Windows, macOS, Linux, Android Phone, and Android TV / Google TV** from this single release:
+
+            | Platform | Direct Download |
+            | --- | --- |
+            | Windows (NSIS `.exe`) | [`AETHER-Windows-Setup.exe`](https://github.com/${{ github.repository }}/releases/latest/download/AETHER-Windows-Setup.exe) |
+            | Windows (MSI) | [`AETHER-Windows.msi`](https://github.com/${{ github.repository }}/releases/latest/download/AETHER-Windows.msi) |
+            | macOS (Universal `.dmg`) | [`AETHER-macOS-Universal.dmg`](https://github.com/${{ github.repository }}/releases/latest/download/AETHER-macOS-Universal.dmg) |
+            | Linux (AppImage) | [`AETHER-Linux.AppImage`](https://github.com/${{ github.repository }}/releases/latest/download/AETHER-Linux.AppImage) |
+            | Linux (`.deb`) | [`AETHER-Linux.deb`](https://github.com/${{ github.repository }}/releases/latest/download/AETHER-Linux.deb) |
+            | Android Phone & TV | [`app-universal.apk`](https://github.com/${{ github.repository }}/releases/latest/download/app-universal.apk) |
+
+  # 2. Native Desktop Apps (Windows, macOS Universal, Linux) via Tauri v2
+  build-desktop:
+    needs: create-release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            args: ""
+            os_label: windows
+          - platform: macos-latest
+            args: "--target universal-apple-darwin"
+            os_label: macos
+          - platform: ubuntu-22.04
+            args: ""
+            os_label: linux
+
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "pnpm"
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - name: Cache Rust build artifacts
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install Ubuntu WebKit & AppImage dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev \
+            libgtk-3-dev \
+            xdg-utils
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile || pnpm install
+
+      - name: Build Tauri v2 Desktop App
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEXT_PUBLIC_TMDB_ACCESS_TOKEN: ${{ secrets.NEXT_PUBLIC_TMDB_ACCESS_TOKEN }}
+          NEXT_PUBLIC_TMDB_API_KEY: ${{ secrets.NEXT_PUBLIC_TMDB_API_KEY }}
+          NEXT_PUBLIC_GITHUB_REPO: ${{ github.repository }}
+          NEXT_PUBLIC_SITE_URL: ${{ vars.NEXT_PUBLIC_SITE_URL }}
+        with:
+          tagName: ${{ needs.create-release.outputs.tag }}
+          releaseName: "AETHER ${{ needs.create-release.outputs.tag }}"
+          args: ${{ matrix.args }}
+
+      - name: Copy Windows installers to predictable filenames
+        if: matrix.os_label == 'windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-release | Out-Null
+          $exe = Get-ChildItem -Path "src-tauri/target/release/bundle/nsis" -Filter "*.exe" | Select-Object -First 1
+          if ($exe) { Copy-Item $exe.FullName "dist-release/AETHER-Windows-Setup.exe" -Force }
+          $msi = Get-ChildItem -Path "src-tauri/target/release/bundle/msi" -Filter "*.msi" | Select-Object -First 1
+          if ($msi) { Copy-Item $msi.FullName "dist-release/AETHER-Windows.msi" -Force }
+          Get-ChildItem dist-release
+
+      - name: Copy macOS DMG to predictable filename
+        if: matrix.os_label == 'macos'
+        run: |
+          mkdir -p dist-release
+          DMG=$(find src-tauri/target/universal-apple-darwin/release/bundle/dmg -maxdepth 1 -name "*.dmg" | head -n 1)
+          if [ -n "$DMG" ]; then cp "$DMG" "dist-release/AETHER-macOS-Universal.dmg"; fi
+          ls -la dist-release
+
+      - name: Copy Linux AppImage and DEB to predictable filenames
+        if: matrix.os_label == 'linux'
+        run: |
+          mkdir -p dist-release
+          APPIMAGE=$(find src-tauri/target/release/bundle/appimage -maxdepth 1 -name "*.AppImage" | head -n 1)
+          if [ -n "$APPIMAGE" ]; then cp "$APPIMAGE" "dist-release/AETHER-Linux.AppImage"; fi
+          DEB=$(find src-tauri/target/release/bundle/deb -maxdepth 1 -name "*.deb" | head -n 1)
+          if [ -n "$DEB" ]; then cp "$DEB" "dist-release/AETHER-Linux.deb"; fi
+          ls -la dist-release
+
+      - name: Upload stable-named desktop assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.create-release.outputs.tag }}
+        shell: bash
+        run: |
+          gh release upload "$TAG" dist-release/* --clobber
+
+  # 3. Universal Android Phone + Android TV / Google TV APK (Capacitor)
+  build-android:
+    needs: create-release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "pnpm"
+
+      - name: Setup Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Setup Gradle caching
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile || pnpm install
+
+      - name: Build static Next.js export (/out)
+        env:
+          NEXT_PUBLIC_TMDB_ACCESS_TOKEN: ${{ secrets.NEXT_PUBLIC_TMDB_ACCESS_TOKEN }}
+          NEXT_PUBLIC_TMDB_API_KEY: ${{ secrets.NEXT_PUBLIC_TMDB_API_KEY }}
+          NEXT_PUBLIC_GITHUB_REPO: ${{ github.repository }}
+          NEXT_PUBLIC_SITE_URL: ${{ vars.NEXT_PUBLIC_SITE_URL }}
+        run: pnpm run build
+
+      - name: Sync Capacitor Android project
+        run: npx cap sync android
+
+      - name: Ensure gradlew is executable
+        run: chmod +x android/gradlew
+
+      - name: Check for optional signing secrets
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "$KEYSTORE_BASE64" | base64 --decode > android/app/release.keystore
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build signed release APK (when secrets exist)
+        if: steps.signing.outputs.signed == 'true'
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ./gradlew assembleRelease \
+            -Pandroid.injected.signing.store.file=release.keystore \
+            -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
+          cp app/build/outputs/apk/release/app-release.apk ../app-universal.apk
+
+      - name: Build universal debug APK (when signing secrets are omitted)
+        if: steps.signing.outputs.signed == 'false'
+        working-directory: android
+        run: |
+          ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../app-universal.apk
+
+      - name: Upload universal APK to the same GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.create-release.outputs.tag }}
+        run: |
+          gh release upload "$TAG" app-universal.apk --clobber

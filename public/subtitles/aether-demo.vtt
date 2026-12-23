@@ -1,0 +1,10 @@
+WEBVTT
+
+00:00:01.000 --> 00:00:06.500
+AETHER Showcase Player — Adaptive HLS playback powered by hls.js.
+
+00:00:07.000 --> 00:00:14.000
+This legal reference stream demonstrates instant ABR quality switching and buffering.
+
+00:00:15.000 --> 00:00:23.000
+Use keyboard shortcuts: Space to play/pause, ←/→ to seek 10s, M to mute, F for fullscreen.
