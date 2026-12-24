@@ -10,6 +10,11 @@ on:
         description: "Release tag name (e.g., v1.0.0)"
         required: false
         default: "v1.0.0"
+      only_android:
+        description: "Build only the Android/TV APK (skip desktop matrix)"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -59,6 +64,7 @@ jobs:
   # 2. Native Desktop Apps (Windows, macOS Universal, Linux) via Tauri v2
   build-desktop:
     needs: create-release
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.only_android }}
     strategy:
       fail-fast: false
       matrix:
