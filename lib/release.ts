@@ -11,7 +11,7 @@ export const GITHUB_REPO = (process.env.NEXT_PUBLIC_GITHUB_REPO || "KrishanuBisw
  * Optional public web URL for the "Web / iOS App" QR code fallback.
  */
 export const DEFAULT_WEB_APP_URL = (
-  process.env.NEXT_PUBLIC_SITE_URL || "https://aether-eta-beige.vercel.app/"
+  process.env.NEXT_PUBLIC_SITE_URL || "https://github.com/KrishanuBiswas/AETHER"
 ).trim();
 
 const RELEASE_BASE = `https://github.com/${GITHUB_REPO}/releases/latest/download`;
