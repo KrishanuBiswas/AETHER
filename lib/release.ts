@@ -5,13 +5,13 @@ import type { MediaItem } from "@/types/media";
  * Configure your GitHub repository slug via NEXT_PUBLIC_GITHUB_REPO
  * (e.g., "octocat/aether-ott") in .env.local or GitHub Actions.
  */
-export const GITHUB_REPO = (process.env.NEXT_PUBLIC_GITHUB_REPO ?? "KrishanuBiswas/AETHER").trim();
+export const GITHUB_REPO = (process.env.NEXT_PUBLIC_GITHUB_REPO || "KrishanuBiswas/AETHER").trim();
 
 /**
  * Optional public web URL for the "Web / iOS App" QR code fallback.
  */
 export const DEFAULT_WEB_APP_URL = (
-  process.env.NEXT_PUBLIC_SITE_URL ?? "https://krishanubiswas.github.io/AETHER/"
+  process.env.NEXT_PUBLIC_SITE_URL || "https://aether-eta-beige.vercel.app/"
 ).trim();
 
 const RELEASE_BASE = `https://github.com/${GITHUB_REPO}/releases/latest/download`;
